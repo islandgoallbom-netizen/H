@@ -1,0 +1,76 @@
+name: Build Bong Mod PRX
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang make git wget unzip zip bison flex m4
+
+      - name: Extract SDKs and project archives
+        run: |
+          set -e
+          mkdir -p work/orbisdev work/goldhen work/project dist
+
+          for z in "the_bong_mod.zip" "the bong mod.zip"; do
+            if [ -f "$z" ]; then
+              unzip -qo "$z" -d work/project
+            fi
+          done
+
+          ORBIS_ZIP="$(find work/project . -maxdepth 5 -name "orbisdev-master.zip" | head -n 1 || true)"
+          GOLDHEN_ZIP="$(find work/project . -maxdepth 5 -name "GoldHEN_Plugins_Repository-main.zip" | head -n 1 || true)"
+
+          if [ -n "$ORBIS_ZIP" ]; then
+            unzip -qo "$ORBIS_ZIP" -d work/orbisdev
+          fi
+
+          if [ -n "$GOLDHEN_ZIP" ]; then
+            unzip -qo "$GOLDHEN_ZIP" -d work/goldhen
+          fi
+
+          MOD_ROOT="$(find work/project . -maxdepth 5 -name "Makefile" -not -path "./work/orbisdev/*" -not -path "./work/goldhen/*" -not -path "*/goldhenz/*" -exec dirname {} \; | head -n 1 || true)"
+          echo "MOD_ROOT=$MOD_ROOT"
+          echo "ORBIS_ZIP=$ORBIS_ZIP"
+          echo "GOLDHEN_ZIP=$GOLDHEN_ZIP"
+
+      - name: Build project PRX
+        env:
+          ORBISDEV_SRC: ${{ github.workspace }}/work/orbisdev
+          GOLDHEN_REPO_SRC: ${{ github.workspace }}/work/goldhen
+        run: |
+          set -e
+          MOD_ROOT="$(find work/project . -maxdepth 5 -name "Makefile" -not -path "./work/orbisdev/*" -not -path "./work/goldhen/*" -not -path "*/goldhenz/*" -exec dirname {} \; | head -n 1 || true)"
+          [ -z "$MOD_ROOT" ] && echo "Makefile not found" && exit 1
+
+          if [ -f "$MOD_ROOT/tools/prepare_and_build.sh" ]; then
+            chmod +x "$MOD_ROOT/tools"/*.sh 2>/dev/null || true
+            bash "$MOD_ROOT/tools/prepare_and_build.sh"
+          else
+            make -C "$MOD_ROOT" -j$(nproc)
+          fi
+
+      - name: Collect PRX outputs
+        if: always()
+        run: |
+          mkdir -p dist
+          find work/project work/goldhen . -maxdepth 8 -not -path './.git*' \( -iname "*.prx" -o -iname "*.sprx" -o -iname "*.elf" \) -exec cp -f {} dist/ \; 2>/dev/null || true
+          ls -la dist || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bong-mod-build
+          path: dist/
